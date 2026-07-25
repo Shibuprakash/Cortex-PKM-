@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//c/Users/hp/OneDrive/Desktop/**)",
+      "Read(//c/Users/hp/**)",
+      "Read(//c/Users/hp/OneDrive/Desktop/CDAC/**)",
+      "Bash(docker compose *)",
+      "Bash(.venv/Scripts/python.exe manage.py check)",
+      "Bash(.venv/Scripts/python.exe -c ' *)"
+    ]
+  }
+}

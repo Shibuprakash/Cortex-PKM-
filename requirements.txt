@@ -1,0 +1,28 @@
+# Cortex — single Django app (Phase 0)
+
+# Web framework (frontend + backend in one process)
+django
+python-dotenv
+
+# Databases
+psycopg2-binary          # PostgreSQL (Django ORM)
+qdrant-client            # vector store
+
+# AI pipeline
+sentence-transformers    # all-MiniLM-L6-v2 embeddings (local)
+pymupdf                  # PDF extraction
+trafilatura              # URL scraping
+google-generativeai      # Gemini (image understanding)
+requests                 # Ollama HTTP calls
+
+# Knowledge graph
+pyvis
+
+# Tests
+pytest
+pytest-django
+
+# Notes:
+#  - No FastAPI / uvicorn — Django serves everything on :8000.
+#  - No SQLAlchemy / Alembic — Django ORM + Django migrations.
+#  - No rank-bm25 — BM25 uses PostgreSQL full-text (django.contrib.postgres.search).

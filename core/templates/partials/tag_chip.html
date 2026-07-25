@@ -1,0 +1,13 @@
+{% comment %}
+Reusable tag chip. Params:
+  label      – chip text
+  removable  – show an × remove button (True on editable item pages)
+  is_add     – render as the "+ Add tag" action pill
+{% endcomment %}
+{% if is_add %}
+  <button type="button" class="chip chip-add">{{ label }}</button>
+{% else %}
+  <span class="chip">
+    {{ label }}{% if removable %}<button type="button" class="chip-x" aria-label="Remove {{ label }}">×</button>{% endif %}
+  </span>
+{% endif %}

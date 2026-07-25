@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+
+{% block title %}Cortex — Home{% endblock %}
+
+{% block content %}
+  <section class="hero">
+    <h1>Cortex</h1>
+    <p class="tagline">Your fully local personal knowledge engine.</p>
+
+    <!-- Demo of the reusable partials the later pages will reuse. -->
+    <div class="demo-row">
+      {% include "partials/source_icon.html" with source_type="image" %}
+      {% include "partials/source_icon.html" with source_type="pdf" %}
+      {% include "partials/source_icon.html" with source_type="url" %}
+      {% include "partials/source_icon.html" with source_type="note" %}
+    </div>
+    <div class="demo-row">
+      {% include "partials/tag_chip.html" with label="minimalism" %}
+      {% include "partials/tag_chip.html" with label="RAG" removable=True %}
+      {% include "partials/tag_chip.html" with label="+ Add tag" is_add=True %}
+    </div>
+
+    <p class="hint">Phase 1 foundation is live. Check
+      <a href="/health/">/health/</a> for service status.</p>
+  </section>
+{% endblock %}

@@ -1,0 +1,12 @@
+{% comment %}
+Source-type icon/badge. Param: source_type (pdf|url|image|note|...).
+Colour + glyph mirror the Library so an item is recognisable at a glance.
+{% endcomment %}
+<span class="src-icon src-{{ source_type }}">
+  {% if source_type == "image" or source_type == "annotated_image" %}🖼
+  {% elif source_type == "pdf" %}📄
+  {% elif source_type == "docx" %}📃
+  {% elif source_type == "url" %}🔗
+  {% else %}📝{% endif %}
+  <span class="src-label">{{ source_type }}</span>
+</span>

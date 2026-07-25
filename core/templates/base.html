@@ -1,0 +1,26 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Cortex{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/base.css' %}">
+</head>
+<body>
+  <!-- Top nav across the five pages. Links are plain hrefs because most target
+       pages arrive in later phases (they 404 for now, by design). -->
+  <nav class="nav">
+    <span class="brand">◆ Cortex</span>
+    <a href="/ingest/">Ingestion</a>
+    <a href="/ask/">Ask Cortex</a>
+    <a href="/library/">Library</a>
+    <a href="/graph/">Knowledge Graph</a>
+    <a href="/settings/">Settings</a>
+  </nav>
+
+  <main class="content">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
