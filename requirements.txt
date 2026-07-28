@@ -10,9 +10,10 @@ qdrant-client            # vector store
 
 # AI pipeline
 sentence-transformers    # all-MiniLM-L6-v2 embeddings (local)
-pymupdf                  # PDF extraction
+pymupdf                  # PDF extraction (imported as `fitz`)
 trafilatura              # URL scraping
-google-generativeai      # Gemini (image understanding)
+google-genai             # Gemini image understanding (NEW SDK: `from google import genai`)
+pillow                   # open image files before sending to Gemini (`from PIL import Image`)
 requests                 # Ollama HTTP calls
 
 # Knowledge graph
