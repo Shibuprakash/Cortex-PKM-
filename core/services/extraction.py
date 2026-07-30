@@ -11,7 +11,7 @@ KnowledgeItem model fields (core/models.py), so ingestion can build the row
 with no field renaming — e.g. `KnowledgeItem.objects.create(**extracted)`:
     {
         "source_type":       str,   # "pdf" | "url" | "image" | "note"
-        "source_path":       str,   # file path or URL (dedup + "open original")
+        "source_path":       str,   # file path or URL (for "open original")
         "title":             str,   # short display name
         "thumbnail_path":    str,   # image path for the card grid (images only)
         "raw_text":          str,   # extracted PDF/URL/note text (empty for images)
@@ -30,14 +30,12 @@ to check for missing keys.
 Pipeline position:
     User input
         └─► detect_type()          ← figures out what we're dealing with
-        └─► dedup_key()            ← builds a hash for duplicate detection
         └─► extract_*()            ← this module: reads the content
         └─► build_combined_text()  ← assembles the embedding string (enrich.py)
         └─► embed()                ← turns combined_text into a vector (embedding.py)
         └─► write_item()           ← writes to PostgreSQL + Qdrant (embedding.py)
 """
 
-import hashlib
 import json
 import os
 import re
@@ -69,22 +67,14 @@ NOTE_EXTENSIONS  = {".md", ".txt", ".markdown"}
 
 # When PyMuPDF extracts fewer characters than this from a PDF, we assume it is
 # a scanned document (images of pages, not real text) and fall back to EasyOCR.
-# 100 characters is a practical threshold: even a one-paragraph real PDF will
-# return far more than 100 chars, while a scanned page returns 0–10.
 SCANNED_PDF_THRESHOLD = 100
 
-# Gemini model to use for image understanding.
-# gemini-2.0-flash is fast and free-tier generous — ideal for a student project.
-# gemini-1.5-flash is an acceptable alternative if 2.0 is unavailable.
+# specifies which Gemini model to use for image understanding
 GEMINI_IMAGE_MODEL = "gemini-2.0-flash"
 
-# The prompt sent to Gemini for every image.
-# It is structured to return valid JSON so we can parse it reliably.
-# We ask for: a visual description, any text readable inside the image,
-# a 2–3 sentence summary, and 8–10 keyword tags.
+# The prompt sent to Gemini for every image. It instructs Gemini to return a JSON object 
 GEMINI_IMAGE_PROMPT = """
 You are analysing an image that a user has saved to their personal knowledge base.
-
 Return ONLY a valid JSON object with exactly these four keys:
 {
   "description":   "A detailed visual description of what is in the image.",
@@ -92,7 +82,6 @@ Return ONLY a valid JSON object with exactly these four keys:
   "summary":       "2–3 sentences summarising what this image is about and why it might be useful.",
   "tags":          ["tag1", "tag2", "tag3", "tag4", "tag5", "tag6", "tag7", "tag8"]
 }
-
 Rules:
 - description: describe what you SEE (objects, people, layout, colours, context).
 - text_in_image: transcribe any readable text — labels, captions, code, headings — exactly.
@@ -101,15 +90,10 @@ Rules:
 - Return ONLY the JSON. No markdown fences, no explanation before or after.
 """
 
-# ── Empty result template ──────────────────────────────────────────────────────
-
 def _empty_result() -> dict:
     """
     Returns a blank result dict with all expected keys present.
-
-    Why this exists: every extract_* function returns the same dict shape,
-    matching the KnowledgeItem model. Callers (ingestion.py, views) never need
-    to check for KeyError, and never rename a field.
+    Why this exists: This ensures every extractor returns the same structure
     """
     return {
         "source_type":       "",   # set by each extractor: pdf|url|image|note
@@ -157,90 +141,27 @@ def detect_type(input_value: str) -> str:
     return "note"
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 2 — Duplicate detection
-# ══════════════════════════════════════════════════════════════════════════════
-
-def dedup_key(input_value: str, input_type: str) -> str:
-    """
-    Builds a short fingerprint that identifies this piece of content.
-
-    Before we embed and store anything, ingestion.py checks PostgreSQL:
-        SELECT 1 FROM knowledge_items WHERE dedup_key = <this value>
-
-    If a row already exists, we skip the item entirely — no double-embedding,
-    no duplicate cards in the Library.
-
-    Strategy by type:
-        "url"   → normalise the URL (strip trailing slash, lowercase scheme/host)
-                  and hash it. Two different capitalizations of the same URL
-                  are treated as identical.
-        "pdf"   → SHA-256 hash of the raw file bytes. Same file = same hash,
-                  regardless of filename. Protects against renaming duplicates.
-        "image" → SHA-256 hash of the raw file bytes (same logic as PDF).
-        "note"  → SHA-256 hash of the stripped text content. Same note typed
-                  twice (or saved twice) produces the same key.
-
-    Args:
-        input_value: file path, URL string, or raw note text.
-        input_type:  one of "pdf", "image", "url", "note".
-
-    Returns:
-        str: a 16-character hex string (first 16 chars of SHA-256).
-             Short enough to index efficiently, long enough to avoid collisions.
-    """
-
-    if input_type == "url":
-        # Normalise the URL so that http vs https and trailing slashes
-        # do not create false duplicates.
-        # e.g. "HTTP://Example.com/page/" → "https://example.com/page"
-        parsed = urlparse(input_value.strip())
-        normalised = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path.rstrip('/')}"
-        raw = normalised.encode("utf-8")
-
-    elif input_type in ("pdf", "image"):
-        # Hash the actual file bytes — filename-independent.
-        # If the file does not exist, fall back to hashing the path string
-        # (better than crashing; will just fail the dedup check gracefully).
-        try:
-            with open(input_value, "rb") as f:
-                raw = f.read()
-        except FileNotFoundError:
-            raw = input_value.encode("utf-8")
-
-    else:
-        # Note: hash the stripped text content.
-        raw = input_value.strip().encode("utf-8")
-
-    return hashlib.sha256(raw).hexdigest()[:16]
-
-# ══════════════════════════════════════════════════════════════════════════════
-# SECTION 3 — PDF extraction
+# SECTION 2 — PDF extraction
 # ══════════════════════════════════════════════════════════════════════════════
 
 def extract_pdf(file_path: str, user_notes: str = "") -> dict:
     """
-    Extracts text from a PDF file using PyMuPDF.
+Extracts text from a PDF using PyMuPDF (`fitz`), preserving reading order by processing pages sequentially.
 
-    PyMuPDF (imported as `fitz`) opens the PDF page by page and extracts
-    all selectable text while preserving reading order. It is fast and
-    handles most PDFs produced by word processors, LaTeX, and browsers.
+Scanned PDFs (image-based pages) return little or no text. The fallback check detects this and can route extraction to EasyOCR (see the optional block).
 
-    Scanned PDFs (where each page is an image, not real text) return
-    empty or near-empty strings from PyMuPDF. The fallback check below
-    detects this and would route to EasyOCR — see the [OPTIONAL] block.
+Only the raw text (`body`) is extracted here. Summary and tags are generated later by the Ollama Tag/Summary Generator, which requires the combined text.
 
-    The extracted text is returned as `body`. Summary and tags are NOT
-    generated here — that is done by the Tag/Summary Generator (Ollama)
-    in a later ingestion step, because that service needs to see the
-    combined_text, not just the raw body.
+Args:
 
-    Args:
-        file_path:  absolute or relative path to the .pdf file.
-        user_notes: optional context the user typed before submitting.
+* `file_path`: Absolute or relative path to the PDF.
+* `user_notes`: Optional user-provided context.
 
-    Returns:
-        dict matching _empty_result() shape, with "title" and "raw_text" filled.
+Returns:
+A dictionary matching `_empty_result()` with `title` and `raw_text` populated.
     """
+    #Creates a blank dictionary with all required fields.
+
     result = _empty_result()
     result["source_type"] = "pdf"
     result["source_path"] = file_path
@@ -253,8 +174,7 @@ def extract_pdf(file_path: str, user_notes: str = "") -> dict:
         doc = fitz.open(file_path)
 
         # Attempt to read the document title from PDF metadata.
-        # Many academic PDFs set this; many scanned ones do not.
-        # We fall back to the filename stem (e.g. "attention_is_all_you_need").
+        # if we didnt get then fall back to the filename stem (e.g. "attention_is_all_you_need").
         metadata_title = doc.metadata.get("title", "").strip()
         result["title"] = metadata_title if metadata_title else Path(file_path).stem
 
@@ -273,9 +193,8 @@ def extract_pdf(file_path: str, user_notes: str = "") -> dict:
         body = "\n\n".join(pages_text)
 
         # ── Scanned PDF fallback ──────────────────────────────────────────
-        # If PyMuPDF extracted almost nothing, the PDF is probably scanned
-        # (each page is a photograph of text, not machine-readable text).
-        # In that case we need OCR to read the images.
+        # If PyMuPDF extracted almost nothing, the PDF is probably scanned(each page is a photograph of text,
+        #  not machine-readable text). In that case we need OCR to read the images.
         if len(body.strip()) < SCANNED_PDF_THRESHOLD:
             body = _ocr_fallback_pdf(file_path)
 
@@ -288,103 +207,20 @@ def extract_pdf(file_path: str, user_notes: str = "") -> dict:
 
     return result
 
-
 def _ocr_fallback_pdf(file_path: str) -> str:
-    """
-    [OPTIONAL — enable in Week 2 when adding scanned PDF support]
 
-    Falls back to EasyOCR when PyMuPDF finds no readable text in a PDF.
-    This happens when the PDF contains scanned page images instead of
-    machine-readable text — common for old textbooks, government documents,
-    and photographed lecture notes.
-
-    How it works:
-        1. PyMuPDF renders each PDF page as a pixel image (at 200 DPI —
-           high enough for OCR accuracy, low enough to stay fast).
-        2. EasyOCR reads the text from each rendered image.
-        3. All page texts are joined and returned as a single string.
-
-    EasyOCR uses a deep learning model (CRNN architecture) under the hood,
-    so it handles imperfect scans, skewed text, and varying fonts reasonably
-    well — far better than older rule-based OCR like Tesseract.
-
-    Performance note: EasyOCR is GPU-accelerated if CUDA is available.
-    On CPU it is slower but still usable for a demo with moderate-size PDFs.
-
-    To enable:
-        1. pip install easyocr
-        2. Uncomment `import easyocr` at the top of this file.
-        3. Uncomment the body of this function below.
-
-    Args:
-        file_path: path to the scanned PDF file.
-
-    Returns:
-        str: all text extracted by OCR, joined across pages.
-    """
-
-    # ── Uncomment the block below to enable EasyOCR fallback ──────────────
-    # import numpy as np
-    #
-    # # Initialise the EasyOCR reader once.
-    # # ['en'] means English only — add more language codes if needed.
-    # # gpu=False forces CPU mode; set gpu=True if CUDA is available.
-    # reader = easyocr.Reader(['en'], gpu=False)
-    #
-    # doc = fitz.open(file_path)
-    # all_pages_text = []
-    #
-    # for page_num in range(len(doc)):
-    #     page = doc[page_num]
-    #
-    #     # Render the page to a pixel map at 200 DPI.
-    #     # The matrix argument scales the default 72 DPI by ~2.8× to reach 200 DPI.
-    #     pix = page.get_pixmap(matrix=fitz.Matrix(200/72, 200/72))
-    #
-    #     # Convert the pixel map to a NumPy array that EasyOCR can accept.
-    #     # pix.samples is a flat bytes object; reshape it to (height, width, channels).
-    #     img_array = np.frombuffer(pix.samples, dtype=np.uint8).reshape(
-    #         pix.height, pix.width, pix.n  # pix.n is 3 for RGB or 4 for RGBA
-    #     )
-    #
-    #     # detail=0 returns just the text strings, not bounding boxes.
-    #     page_texts = reader.readtext(img_array, detail=0)
-    #     all_pages_text.append(" ".join(page_texts))
-    #
-    # doc.close()
-    # return "\n\n".join(all_pages_text)
-    # ──────────────────────────────────────────────────────────────────────
-
-    # Placeholder until EasyOCR is enabled.
     return "[Scanned PDF detected — EasyOCR fallback not yet enabled. Enable in extraction.py _ocr_fallback_pdf()]"
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-# SECTION 4 — URL extraction
+# SECTION 3 — URL extraction
 # ══════════════════════════════════════════════════════════════════════════════
 
 def extract_url(url: str, user_notes: str = "") -> dict:
     """
-    Fetches and cleans the main article text from a web page URL.
+    Fetches and cleans the main text from a web page using the Python library Trafilatura.
 
-    Trafilatura is a Python library purpose-built for web article extraction.
-    It understands the structure of news articles, blog posts, and
-    documentation pages, and strips:
-        - Navigation menus
-        - Headers and footers
-        - Sidebar content
-        - Advertisement blocks
-        - Cookie notices and popups
-
-    What remains is the main readable content — the part a human would
-    actually read — returned as a clean string.
-
-    Why Trafilatura over BeautifulSoup?
-        BeautifulSoup gives you the raw HTML tree — you still have to
-        figure out which div contains the article. Trafilatura does that
-        automatically using machine-learning heuristics trained on thousands
-        of web pages. It gets the right content ~90% of the time with
-        zero configuration.
+    It extracts the readable content from articles, blogs, and documentation and also 
+    removes navigation menus, headers, footers, sidebars, ads, and cookie notices.
+    Returns the cleaned main content as a plain text string.
 
     Args:
         url:        the full URL string (must start with http:// or https://).
@@ -401,7 +237,6 @@ def extract_url(url: str, user_notes: str = "") -> dict:
 
     try:
         # trafilatura.fetch_url() downloads the page HTML.
-        # It handles redirects, basic auth errors, and timeout gracefully.
         downloaded = trafilatura.fetch_url(url)
 
         if downloaded is None:
@@ -428,17 +263,16 @@ def extract_url(url: str, user_notes: str = "") -> dict:
 
         result["raw_text"] = body.strip()
 
-        # Attempt to extract the page title from the HTML <title> tag.
-        # Trafilatura can do this alongside the main extraction using metadata mode.
+        # Use the page's <title> from Trafilatura's metadata; if there isn't
+        # one, build a readable title from the URL itself.
+        meta_title = ""
         metadata = trafilatura.extract(downloaded, output_format="json", with_metadata=True)
         if metadata:
             try:
-                meta_dict = json.loads(metadata)
-                result["title"] = meta_dict.get("title", "").strip() or _title_from_url(url)
+                meta_title = json.loads(metadata).get("title", "").strip()
             except json.JSONDecodeError:
-                result["title"] = _title_from_url(url)
-        else:
-            result["title"] = _title_from_url(url)
+                pass
+        result["title"] = meta_title or _title_from_url(url)
 
     except Exception as e:
         result["raw_text"] = f"[URL extraction error: {e}]"
@@ -447,43 +281,29 @@ def extract_url(url: str, user_notes: str = "") -> dict:
 
 
 def _title_from_url(url: str) -> str:
-    """
-    Derives a readable title from a URL when the page title is unavailable.
+    """Make a readable title from a URL when the page has no <title>.
+    Uses the last part of the path, turned into words:
+        ".../posts/rag-survey"  ->  "Rag Survey"
+    If the URL has no path, falls back to the domain name (e.g. "example.com") """
+    path = urlparse(url).path.strip("/")
+    if not path:
+        return urlparse(url).netloc
 
-    Takes the last path segment, replaces hyphens/underscores with spaces,
-    and title-cases it.
-
-    Examples:
-        "https://lilianweng.github.io/posts/rag-survey"  → "Rag Survey"
-        "https://arxiv.org/abs/2401.00123"               → "2401.00123"
-        "https://example.com/"                           → "example.com"
-    """
-    parsed = urlparse(url)
-    path_parts = [p for p in parsed.path.split("/") if p]
-    if path_parts:
-        slug = path_parts[-1]
-        return re.sub(r"[-_]", " ", slug).title()
-    return parsed.netloc  # fall back to domain name
-
+    slug = path.split("/")[-1]                     # last path segment
+    return slug.replace("-", " ").replace("_", " ").title()
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 5 — Image extraction (Gemini Vision)
+# SECTION 4 — Image extraction (Gemini Vision)
 # ══════════════════════════════════════════════════════════════════════════════
 
 def extract_image(file_path: str, user_notes: str = "") -> dict:
     """
     Sends an image to Gemini Vision and receives description, text-in-image,
     summary, and tags in a single API call.
-
-    Why Gemini instead of local models?
-        The original plan used Florence-2 (captioning) + PaddleOCR (text reading)
-        as two separate local models. Both need a GPU for comfortable speed.
-        Gemini replaces both with ONE API call:
             - Describes what it SEES  (Florence-2's job)
             - Reads any text inside   (PaddleOCR's job)
             - Writes a summary        (Ollama's job for other types)
             - Generates 8–10 tags     (Ollama's job for other types)
-        The free tier of Gemini is sufficient for a student project.
         No GPU required. Less setup. Better quality.
 
     Graceful degradation:
@@ -491,7 +311,6 @@ def extract_image(file_path: str, user_notes: str = "") -> dict:
         a partial result (empty description/summary/tags) and logs a warning.
         The item can still be saved with just the user_notes as content —
         the user is shown a warning and can fill in the fields manually.
-
     Args:
         file_path:  path to the image file (.jpg, .png, .webp, etc.)
         user_notes: any text the user typed as context or reflection.
@@ -523,12 +342,10 @@ def extract_image(file_path: str, user_notes: str = "") -> dict:
     result["user_notes"] = user_notes
     result["title"] = Path(file_path).stem     # filename as fallback title
 
-    # ── Check for API key ──────────────────────────────────────────────────
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()  #checking for API key 
 
     if not api_key:
-        # Graceful degradation: no key → return partial result.
-        # The ingestion view will show a warning and allow manual entry.
+        # the function immediately returns with a warning message instead of crashing
         result["image_description"] = "[No GEMINI_API_KEY set — image understanding unavailable. Add key in Settings or fill fields manually.]"
         return result
 
@@ -589,7 +406,7 @@ def extract_image(file_path: str, user_notes: str = "") -> dict:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 6 — Note extraction
+# SECTION 5 — Note extraction
 # ══════════════════════════════════════════════════════════════════════════════
 
 def extract_note(content: str, user_notes: str = "") -> dict:
@@ -649,7 +466,7 @@ def extract_note(content: str, user_notes: str = "") -> dict:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 7 — Public dispatcher
+# SECTION 6 — Public dispatcher
 # ══════════════════════════════════════════════════════════════════════════════
 
 def extract(input_value: str, user_notes: str = "") -> dict:
@@ -658,11 +475,8 @@ def extract(input_value: str, user_notes: str = "") -> dict:
     extraction function. This is what ingestion.py calls.
 
     Usage in ingestion.py:
-        from core.services.extraction import extract, dedup_key, detect_type
+        from core.services.extraction import extract
 
-        item_type = detect_type(input_value)
-        key       = dedup_key(input_value, item_type)
-        # ... duplicate check against PostgreSQL ...
         extracted = extract(input_value, user_notes=user_notes)
 
     Args:
@@ -689,7 +503,7 @@ def extract(input_value: str, user_notes: str = "") -> dict:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-# SECTION 8 — Quick self-test (run this file directly to verify setup)
+# SECTION 7 — Quick self-test (run this file directly to verify setup)
 # ══════════════════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
@@ -697,7 +511,7 @@ if __name__ == "__main__":
     Smoke test — run with:
         python extraction.py
 
-    Tests detect_type() and dedup_key() without needing real files or API keys.
+    Tests detect_type() without needing real files or API keys.
     Add real file paths below to test the full extraction functions.
     """
     # Windows consoles default to cp1252, which can't print the ✓/→/— glyphs
@@ -727,16 +541,6 @@ if __name__ == "__main__":
         if got != expected:
             all_passed = False
         print(f"  {status}  {input_val[:50]:<50}  → {got} (expected {expected})")
-
-    # Test dedup_key() — just checks it returns 16 hex chars
-    print("\n[dedup_key] tests:")
-    for input_val, itype in [
-        ("https://example.com/article/", "url"),
-        ("My note content here",          "note"),
-    ]:
-        key = dedup_key(input_val, itype)
-        ok = len(key) == 16 and all(c in "0123456789abcdef" for c in key)
-        print(f"  {'✓' if ok else '✗'}  {input_val[:40]:<40}  → {key}")
 
     # Test note extraction (no external dependencies)
     print("\n[extract_note] test:")

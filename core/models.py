@@ -20,7 +20,7 @@ class KnowledgeItem(models.Model):
 
     # `id` (BigAutoField) is added automatically — it's the item_id shared with Qdrant.
     source_type = models.CharField(max_length=20, choices=SourceType.choices)
-    source_path = models.TextField(blank=True, default="")        # file path / URL — dedup + "open original"
+    source_path = models.TextField(blank=True, default="")        # file path / URL — for "open original"
     title = models.TextField(blank=True, default="")              # display title (card + preview header)
     thumbnail_path = models.TextField(blank=True, default="")     # cached image/cover for the card grid
     raw_text = models.TextField(blank=True, default="")           # extracted PDF/URL body (empty for images/notes)

@@ -1,4 +1,4 @@
-"""extraction.py — type detection, dedup, and each extractor (Gemini/net mocked).
+"""extraction.py — type detection and each extractor (Gemini/net mocked).
 
 Every extractor must return a dict whose keys match the KnowledgeItem model.
 """
@@ -9,7 +9,7 @@ from PIL import Image
 from core.services import extraction
 
 
-# ── detect_type / dedup_key ─────────────────────────────────────────────────
+# ── detect_type ─────────────────────────────────────────────────────────────
 
 def test_detect_type():
     assert extraction.detect_type("https://example.com/a") == "url"
@@ -17,13 +17,6 @@ def test_detect_type():
     assert extraction.detect_type("/up/shot.png") == "image"
     assert extraction.detect_type("just a typed note") == "note"
     assert extraction.detect_type("http://arxiv.org/pdf/1706.pdf") == "url"  # URL wins
-
-
-def test_dedup_key_url_normalization():
-    # Trailing slash and host casing must not create false duplicates.
-    a = extraction.dedup_key("https://Example.com/page/", "url")
-    b = extraction.dedup_key("https://example.com/page", "url")
-    assert a == b and len(a) == 16
 
 
 # ── extract_note ────────────────────────────────────────────────────────────
