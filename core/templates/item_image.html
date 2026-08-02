@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block title %}Cortex — {{ item.title }}{% endblock %}
+
+{% block content %}
+  {# Image item: the picture on the left, the shared details column on the right. #}
+  <section class="item-panel">
+    <div class="item-main">
+      {% if thumb_url %}
+        <img class="item-image-full" src="{{ thumb_url }}" alt="{{ item.title }}">
+      {% endif %}
+      {% if item.image_description %}
+        <div class="item-desc">
+          <h2>Description</h2>
+          <p>{{ item.image_description }}</p>
+        </div>
+      {% endif %}
+    </div>
+
+    {% include "partials/item_side.html" %}
+  </section>
+{% endblock %}

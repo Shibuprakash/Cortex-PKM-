@@ -1,0 +1,174 @@
+{% comment %}
+The right-hand details column, shared by the image and text item panels
+(workflow §6 Step 6). Shows: Title + source, TLDR, editable MIND TAGS, editable
+MIND NOTES, and the action bar. The small script at the bottom drives the tag /
+note / delete endpoints via fetch (JSON + CSRF header).
+Expects in context: item, source_label, original_url, download_url.
+{% endcomment %}
+<aside class="item-side">
+
+  {# Title + where it came from. #}
+  <div class="item-side-head">
+    <h1>{{ item.title|default:"Untitled" }}</h1>
+    {% if source_label %}<div class="item-source">{{ source_label }}</div>{% endif %}
+  </div>
+
+  {# TLDR — the summary. #}
+  <section class="item-block">
+    <h2>TLDR</h2>
+    <p>{{ item.summary|default:"—" }}</p>
+  </section>
+
+  {# MIND TAGS — a leading source-type chip, then each tag as a removable chip,
+     then a "+ Add tag" input. Edits POST to the tags endpoint (no re-embed). #}
+  <section class="item-block">
+    <h2>Mind tags</h2>
+    <div id="tag-list" class="tag-list">
+      <span class="chip chip-lead">
+        {% include "partials/source_icon.html" with source_type=item.source_type %}
+      </span>
+      {% for tag in item.tags %}
+        <span class="chip chip-tag" data-tag="{{ tag }}">
+          {{ tag }}<button type="button" class="chip-x" onclick="removeTag(this)" aria-label="Remove {{ tag }}">×</button>
+        </span>
+      {% endfor %}
+    </div>
+    <div class="tag-add">
+      <input id="new-tag" type="text" placeholder="+ Add tag">
+      <button type="button" class="chip chip-add" onclick="addTag()">Add</button>
+    </div>
+  </section>
+
+  {# MIND NOTES — an editable personal note, saved on demand (no re-embed). #}
+  <section class="item-block">
+    <h2>Mind notes</h2>
+    <textarea id="notes" rows="3" placeholder="Type here to add a note…">{{ item.user_notes }}</textarea>
+    <div class="notes-row">
+      <button type="button" class="btn-secondary" onclick="saveNotes()">Save note</button>
+      <span id="save-status" class="save-status"></span>
+    </div>
+  </section>
+
+  {# Action bar: download · open original · share · delete. #}
+  <div class="action-bar">
+    {% if download_url %}
+      <a class="action" href="{{ download_url }}" download>⬇ Download</a>
+    {% endif %}
+    {% if original_url %}
+      <a class="action" href="{{ original_url }}" target="_blank" rel="noopener">↗ Open original</a>
+    {% endif %}
+    <button type="button" class="action" onclick="shareItem()">🔗 Share</button>
+    <button type="button" class="action action-danger" onclick="deleteItem()">🗑 Delete</button>
+  </div>
+</aside>
+
+{% comment %}
+Plain JavaScript for the item actions. No framework — just fetch() calls that
+send JSON with the CSRF token Django expects on POSTs.
+{% endcomment %}
+<script>
+  // URLs + CSRF token, filled in by Django when the page renders.
+  var TAGS_URL = "{% url 'item_tags' item_id=item.id %}";
+  var NOTES_URL = "{% url 'item_notes' item_id=item.id %}";
+  var DELETE_URL = "{% url 'item_delete' item_id=item.id %}";
+  var LIBRARY_URL = "{% url 'library' %}";
+  var CSRF = "{{ csrf_token }}";
+
+  // Small helper: POST a JavaScript object as JSON, with the CSRF header.
+  function postJSON(url, data) {
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF },
+      body: JSON.stringify(data),
+    });
+  }
+
+  // Read the text of every tag chip currently on the page (skips the leading
+  // source-type chip, which isn't a real tag).
+  function currentTags() {
+    var chips = document.querySelectorAll("#tag-list .chip-tag");
+    var tags = [];
+    chips.forEach(function (chip) { tags.push(chip.dataset.tag); });
+    return tags;
+  }
+
+  // Rebuild the tag chips from the list the server sends back (it lowercases and
+  // de-duplicates), so what's shown always matches what's saved.
+  function renderTags(tags) {
+    document.querySelectorAll("#tag-list .chip-tag").forEach(function (c) { c.remove(); });
+    var list = document.getElementById("tag-list");
+    tags.forEach(function (tag) {
+      var chip = document.createElement("span");
+      chip.className = "chip chip-tag";
+      chip.dataset.tag = tag;
+      chip.textContent = tag;
+      var x = document.createElement("button");
+      x.type = "button";
+      x.className = "chip-x";
+      x.textContent = "×";
+      x.onclick = function () { removeTag(x); };
+      chip.appendChild(x);
+      list.appendChild(chip);
+    });
+  }
+
+  // Send the current tags to the server, then redraw from its response.
+  function saveTags() {
+    postJSON(TAGS_URL, { tags: currentTags() })
+      .then(function (r) { return r.json(); })
+      .then(function (d) { renderTags(d.tags); });
+  }
+
+  function removeTag(button) {
+    button.parentElement.remove();  // drop the chip from the page
+    saveTags();
+  }
+
+  function addTag() {
+    var input = document.getElementById("new-tag");
+    var value = input.value.trim();
+    if (!value) { return; }
+
+    // Add the chip to the page, then save (the server cleans/normalises it).
+    var list = document.getElementById("tag-list");
+    var chip = document.createElement("span");
+    chip.className = "chip chip-tag";
+    chip.dataset.tag = value;
+    chip.textContent = value;
+    var x = document.createElement("button");
+    x.type = "button";
+    x.className = "chip-x";
+    x.textContent = "×";
+    x.onclick = function () { removeTag(x); };
+    chip.appendChild(x);
+    list.appendChild(chip);
+
+    input.value = "";
+    saveTags();
+  }
+
+  function saveNotes() {
+    var notes = document.getElementById("notes").value;
+    postJSON(NOTES_URL, { notes: notes }).then(function () {
+      var status = document.getElementById("save-status");
+      status.textContent = "Saved";
+      setTimeout(function () { status.textContent = ""; }, 1500);
+    });
+  }
+
+  function shareItem() {
+    // Copy this page's link to the clipboard so it can be pasted elsewhere.
+    navigator.clipboard.writeText(window.location.href).then(function () {
+      var status = document.getElementById("save-status");
+      status.textContent = "Link copied";
+      setTimeout(function () { status.textContent = ""; }, 1500);
+    });
+  }
+
+  function deleteItem() {
+    if (!confirm("Delete this item? This removes it from both stores.")) { return; }
+    postJSON(DELETE_URL, {}).then(function () {
+      window.location = LIBRARY_URL;  // item is gone — go back to the Library
+    });
+  }
+</script>

@@ -52,6 +52,8 @@ def test_extract_pdf(tmp_path):
     assert r["source_type"] == "pdf"
     assert r["source_path"] == str(p)
     assert "Transformers" in r["raw_text"]
+    # PDFs also carry a transient per-page list (used for page-wise embedding).
+    assert isinstance(r["pages"], list) and len(r["pages"]) >= 1
 
 
 # ── extract_url (Trafilatura mocked) ────────────────────────────────────────

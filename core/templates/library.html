@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}Cortex — Library{% endblock %}
+
+{% block content %}
+  <section class="library">
+    <h1>Library</h1>
+
+    {% comment %}
+    Filter + sort bar. It's a plain GET form, so the chosen options end up in
+    the URL (?source_type=pdf&sort=newest) and the view reads them back.
+    onchange="this.form.submit()" re-runs the form the moment a choice changes.
+    {% endcomment %}
+    <form method="get" action="{% url 'library' %}" class="library-controls">
+      <label>
+        Type
+        <select name="source_type" onchange="this.form.submit()">
+          <option value="">All</option>
+          {% for value, label in source_types %}
+            <option value="{{ value }}" {% if value == current_type %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>
+        Sort
+        <select name="sort" onchange="this.form.submit()">
+          {% for option in sort_options %}
+            <option value="{{ option }}" {% if option == current_sort %}selected{% endif %}>{{ option }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </form>
+
+    {% if cards %}
+      <div class="card-grid">
+        {% for card in cards %}
+          {% include "partials/item_card.html" with card=card %}
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="hint">No items yet. <a href="{% url 'ingest' %}">Add your first one</a>.</p>
+    {% endif %}
+  </section>
+{% endblock %}

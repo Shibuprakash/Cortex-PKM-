@@ -92,6 +92,11 @@ USE_TZ = True
 # --- Static files ---
 STATIC_URL = "static/"
 
+# --- Media (user uploads: PDFs, images, note files) ---
+# Uploaded files are saved under MEDIA_ROOT and served from MEDIA_URL in dev.
+MEDIA_URL = "media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Cortex pipeline config (read by core/qdrant.py and core/services/*) ---

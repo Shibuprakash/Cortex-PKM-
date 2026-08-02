@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+
+{% block title %}Cortex — Preview &amp; Edit{% endblock %}
+
+{% block content %}
+  <section class="preview">
+    <h1>Preview &amp; Edit</h1>
+    <p class="hint">Fix anything the extractor got wrong, tidy the tags, and add
+      your own notes. Nothing is saved until you press <strong>Save</strong>.</p>
+
+    {# If auto summary/tags failed (e.g. Ollama down), tell the user gently. #}
+    {% if fields.enrich_error %}
+      <div class="form-error">Auto-tagging didn't run: {{ fields.enrich_error }}.
+        You can still write a summary and tags yourself below.</div>
+    {% endif %}
+
+    <form method="post" action="{% url 'ingest_confirm' %}" class="stack">
+      {% csrf_token %}
+
+      {# Small badge showing what type this was detected as. #}
+      <div class="preview-type">
+        {% include "partials/source_icon.html" with source_type=fields.source_type %}
+      </div>
+
+      {# For images, show the picture so the user sees what they're saving. #}
+      {% if thumb_url %}
+        <img src="{{ thumb_url }}" alt="uploaded image" class="preview-image">
+      {% endif %}
+
+      <label for="title">Title</label>
+      <input type="text" id="title" name="title" value="{{ fields.title }}">
+
+      <label for="summary">Summary</label>
+      <textarea id="summary" name="summary" rows="3">{{ fields.summary }}</textarea>
+
+      {% comment %}
+      One text box. For images it edits the description; for everything else
+      it edits the extracted text. The view maps it to the right field.
+      {% endcomment %}
+      {% if fields.source_type == "image" or fields.source_type == "annotated_image" %}
+        <label for="text">Description</label>
+        <textarea id="text" name="text" rows="6">{{ fields.image_description }}</textarea>
+      {% else %}
+        <label for="text">Extracted text</label>
+        <textarea id="text" name="text" rows="10">{{ fields.raw_text }}</textarea>
+      {% endif %}
+
+      {% comment %}
+      Editable tags. Each tag is its own <input name="tags">, so they post as a
+      list that the view reads with request.POST.getlist("tags"). The × button
+      removes one; "+ Add tag" appends a fresh empty input.
+      {% endcomment %}
+      <label>Tags</label>
+      <div id="tag-list" class="tag-list">
+        {% for tag in fields.tags %}
+          <span class="chip">
+            <input type="text" name="tags" value="{{ tag }}">
+            <button type="button" class="chip-x" onclick="removeTag(this)" aria-label="Remove tag">×</button>
+          </span>
+        {% endfor %}
+      </div>
+      <button type="button" class="chip chip-add" onclick="addTag()">+ Add tag</button>
+
+      <label for="user_notes">Mind notes</label>
+      <textarea id="user_notes" name="user_notes" rows="3">{{ fields.user_notes }}</textarea>
+
+      <div class="preview-actions">
+        <a href="{% url 'ingest' %}" class="btn-secondary">Cancel</a>
+        <button type="submit" class="btn-primary">Save</button>
+      </div>
+    </form>
+  </section>
+
+  {% comment %}
+  Tiny bit of JavaScript for the add/remove-tag buttons. Kept plain on
+  purpose — no framework, just create/remove DOM elements.
+  {% endcomment %}
+  <script>
+    // Remove the chip (the <span> wrapping the input) that this × belongs to.
+    function removeTag(button) {
+      var chip = button.parentElement;
+      chip.remove();
+    }
+
+    // Add a new empty tag input to the list so the user can type another tag.
+    function addTag() {
+      var list = document.getElementById("tag-list");
+
+      var chip = document.createElement("span");
+      chip.className = "chip";
+
+      var input = document.createElement("input");
+      input.type = "text";
+      input.name = "tags";
+
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "chip-x";
+      remove.textContent = "×";
+      remove.onclick = function () { removeTag(remove); };
+
+      chip.appendChild(input);
+      chip.appendChild(remove);
+      list.appendChild(chip);
+      input.focus();
+    }
+  </script>
+{% endblock %}

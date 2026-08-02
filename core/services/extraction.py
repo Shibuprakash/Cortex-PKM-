@@ -27,6 +27,10 @@ later pipeline stages (enrich.py, embedding.py) or by DB defaults — never here
 Keys that don't apply to a given type are returned empty, so callers never need
 to check for missing keys.
 
+PDFs also add ONE transient extra key, "pages" (a list of per-page text). It is
+NOT a model field — embedding.py uses it to make one vector per page, and
+write_item() drops it when creating the DB row.
+
 Pipeline position:
     User input
         └─► detect_type()          ← figures out what we're dealing with
@@ -43,18 +47,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 # ── Third-party imports ────────────────────────────────────────────────────────
-# PyMuPDF: fast PDF text extraction. Installed as `pip install pymupdf`.
-# The import name is `fitz` (historical naming from the MuPDF C library).
-import fitz  # PyMuPDF
-
-# Trafilatura: extracts clean article text from web pages.
-# Strips navigation, ads, footers, and other boilerplate automatically.
+import fitz  # legacy import name for PyMuPDF
 import trafilatura
-
-# Google GenAI SDK (new): used ONLY for the image branch.
-# The old google.generativeai package is deprecated — use google.genai instead.
-# Install: pip install google-genai
-# All text work (summary, tagging, QA) stays local via Ollama.
 from google import genai
 from PIL import Image  # used to open image files before sending to Gemini
 
@@ -68,6 +62,11 @@ NOTE_EXTENSIONS  = {".md", ".txt", ".markdown"}
 # When PyMuPDF extracts fewer characters than this from a PDF, we assume it is
 # a scanned document (images of pages, not real text) and fall back to EasyOCR.
 SCANNED_PDF_THRESHOLD = 100
+
+# Safety cap: we embed one vector per PDF page, so we only keep the first N
+# pages to avoid a huge book turning into hundreds of vectors. Raise it (or set
+# it very high) if you need to ingest long PDFs.
+MAX_PDF_PAGES = 50
 
 # specifies which Gemini model to use for image understanding
 GEMINI_IMAGE_MODEL = "gemini-2.0-flash"
@@ -178,12 +177,13 @@ A dictionary matching `_empty_result()` with `title` and `raw_text` populated.
         metadata_title = doc.metadata.get("title", "").strip()
         result["title"] = metadata_title if metadata_title else Path(file_path).stem
 
-        # Extract text from every page and join with double newlines.
-        # page.get_text("text") returns plain text in reading order.
-        # "blocks" mode is an alternative that preserves paragraph structure
-        # but is harder to post-process — "text" is simpler and sufficient.
+        # Read the text of each page separately (we keep the pages as a list so
+        # embedding.py can make one vector per page). Only the first MAX_PDF_PAGES
+        # pages are kept. page.get_text("text") returns plain text in reading order.
         pages_text = []
         for page_num in range(len(doc)):
+            if page_num >= MAX_PDF_PAGES:
+                break
             page = doc[page_num]
             page_text = page.get_text("text").strip()
             if page_text:
@@ -197,8 +197,13 @@ A dictionary matching `_empty_result()` with `title` and `raw_text` populated.
         #  not machine-readable text). In that case we need OCR to read the images.
         if len(body.strip()) < SCANNED_PDF_THRESHOLD:
             body = _ocr_fallback_pdf(file_path)
+            pages_text = [body]   # OCR gives us one text blob — treat it as one page
 
         result["raw_text"] = body
+        # Transient extra key (NOT a model field): the per-page text list.
+        # embedding.write_item() ignores it when creating the DB row, but reads
+        # it to make one vector per page. Dropped for non-PDF types.
+        result["pages"] = pages_text
 
     except Exception as e:
         # Do not crash the whole ingestion — return what we have and
@@ -351,18 +356,16 @@ def extract_image(file_path: str, user_notes: str = "") -> dict:
 
     try:
         # Initialise the Gemini client with the API key.
-        # The new google.genai SDK uses a Client object rather than
-        # the old genai.configure() global setup.
+        # The new google.genai SDK uses a Client object rather than the old genai.configure() global setup.
         client = genai.Client(api_key=api_key)
 
-        # Load the image from disk using PIL.
-        # PIL handles JPEG, PNG, WebP, GIF, BMP.
+        # Load the image from disk using PIL. PIL handles JPEG, PNG, WebP, GIF, BMP.
         image = Image.open(file_path)
 
         # Send image + prompt to Gemini in a single multimodal call.
         # GEMINI_IMAGE_PROMPT instructs Gemini to return ONLY valid JSON.
         response = client.models.generate_content(
-            model=GEMINI_IMAGE_MODEL,
+            model=GEMINI_IMAGE_MODEL,                #Specifies which Gemini model to use
             contents=[GEMINI_IMAGE_PROMPT, image],
         )
 
@@ -411,26 +414,10 @@ def extract_image(file_path: str, user_notes: str = "") -> dict:
 
 def extract_note(content: str, user_notes: str = "") -> dict:
     """
-    Processes plain text and markdown notes — the simplest extraction branch.
-
-    Notes require no external tools or models. The user's text IS the content.
-    We just:
-        1. Pull the first non-empty line as the title (markdown convention:
-           the first line is often a heading like "# My Note About RAG").
-        2. Return the rest as the body.
-
-    Summary and tags are generated later by Ollama (same as PDF/URL),
-    not here — keeping each module's responsibility clear.
-
-    Args:
-        content:    the raw text the user typed, OR a path to a .md/.txt/.markdown
-                    file (detect_type() buckets those paths as "note").
-        user_notes: in practice, for notes content IS the user's note — but
-                    the parameter is kept for API consistency.
-
-    Returns:
-        dict with "title" and "raw_text" filled.
-    """
+    Processes plain text or Markdown notes. 
+    User entered text is the content, so no external tools are needed.
+    It uses the first non-empty line as the title and stores the entire note as `raw_text`.
+    Summary and tags are generated later by Ollama. Returns a dictionary with `title` and `raw_text` filled."""
     result = _empty_result()
     result["source_type"] = "note"
     result["user_notes"] = user_notes
@@ -464,7 +451,6 @@ def extract_note(content: str, user_notes: str = "") -> dict:
 
     return result
 
-
 # ══════════════════════════════════════════════════════════════════════════════
 # SECTION 6 — Public dispatcher
 # ══════════════════════════════════════════════════════════════════════════════
@@ -476,7 +462,6 @@ def extract(input_value: str, user_notes: str = "") -> dict:
 
     Usage in ingestion.py:
         from core.services.extraction import extract
-
         extracted = extract(input_value, user_notes=user_notes)
 
     Args:
@@ -500,54 +485,3 @@ def extract(input_value: str, user_notes: str = "") -> dict:
     else:
         # "note" — plain text or markdown
         return extract_note(input_value, user_notes=user_notes)
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# SECTION 7 — Quick self-test (run this file directly to verify setup)
-# ══════════════════════════════════════════════════════════════════════════════
-
-if __name__ == "__main__":
-    """
-    Smoke test — run with:
-        python extraction.py
-
-    Tests detect_type() without needing real files or API keys.
-    Add real file paths below to test the full extraction functions.
-    """
-    # Windows consoles default to cp1252, which can't print the ✓/→/— glyphs
-    # below and would raise UnicodeEncodeError. Force UTF-8 for this self-test.
-    import sys
-    sys.stdout.reconfigure(encoding="utf-8")
-
-    print("=" * 60)
-    print("Cortex — extraction.py self-test")
-    print("=" * 60)
-
-    # Test detect_type()
-    test_inputs = [
-        ("https://lilianweng.github.io/posts/rag-survey", "url"),
-        ("/uploads/attention_is_all_you_need.pdf",        "pdf"),
-        ("/uploads/screenshot.png",                       "image"),
-        ("My quick note about transformers",              "note"),
-        ("/uploads/notes.md",                             "note"),
-        ("http://arxiv.org/pdf/1706.03762.pdf",           "url"),  # URL wins over .pdf extension
-    ]
-
-    print("\n[detect_type] tests:")
-    all_passed = True
-    for input_val, expected in test_inputs:
-        got = detect_type(input_val)
-        status = "✓" if got == expected else "✗ FAIL"
-        if got != expected:
-            all_passed = False
-        print(f"  {status}  {input_val[:50]:<50}  → {got} (expected {expected})")
-
-    # Test note extraction (no external dependencies)
-    print("\n[extract_note] test:")
-    note_result = extract_note("# My RAG Research Notes\n\nRAG combines retrieval with generation.")
-    print(f"  title: {note_result['title']}")
-    print(f"  raw_text[:60]: {note_result['raw_text'][:60]}")
-
-    print("\n" + ("All detect_type tests passed." if all_passed else "Some tests FAILED — check above."))
-    print("\nTo test PDF/URL/Image extraction, call extract() with real inputs.")
-    print("Make sure GEMINI_API_KEY is set in your environment for image tests.")

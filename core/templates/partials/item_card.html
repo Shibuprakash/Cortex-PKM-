@@ -1,0 +1,32 @@
+{% comment %}
+One Library / search-result card. Expects a `card` dict with:
+  id, thumb_url, title, source_type, summary, tags, created_at.
+Thumbnail on top, title beneath, with a source-type icon + date — no body text,
+so a grid of these stays scannable (workflow §6 Step 6).
+{% endcomment %}
+<a class="card" href="{% url 'item_detail' item_id=card.id %}">
+
+  <div class="card-thumb">
+    {% if card.thumb_url %}
+      {# Images use their own picture as the thumbnail. #}
+      <img src="{{ card.thumb_url }}" alt="{{ card.title }}">
+    {% else %}
+      {# PDF / URL / note have no image — show a big source-type glyph tile. #}
+      <div class="card-thumb-tile src-{{ card.source_type }}">
+        {% if card.source_type == "pdf" %}📄
+        {% elif card.source_type == "url" %}🔗
+        {% elif card.source_type == "docx" %}📃
+        {% else %}📝{% endif %}
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="card-body">
+    <div class="card-title">{{ card.title|default:"Untitled" }}</div>
+    <div class="card-meta">
+      {% include "partials/source_icon.html" with source_type=card.source_type %}
+      <span class="card-date">{{ card.created_at|date:"M j, Y" }}</span>
+    </div>
+  </div>
+
+</a>

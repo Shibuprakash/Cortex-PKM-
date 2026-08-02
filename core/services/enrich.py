@@ -12,7 +12,6 @@ Input/output are the same model-shaped dict extraction.py produces, so the
 whole pipeline passes one dict around with no field renaming.
 """
 import json
-
 import requests
 from django.conf import settings
 

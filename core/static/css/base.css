@@ -82,3 +82,283 @@ body {
   font-size: 0.85rem;
 }
 .src-label { color: var(--muted); text-transform: capitalize; }
+
+/* --- Ingest / Preview forms (Phase 4) --- */
+/* .stack lays a form out as one vertical column with even spacing, so each
+   label sits above its own field instead of everything running inline. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-width: 720px;
+}
+.stack label {
+  margin-top: 0.8rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.stack input[type="text"],
+.stack input[type="file"],
+.stack textarea {
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.95rem;
+  font-family: inherit;
+}
+.stack textarea { resize: vertical; }
+.stack input:focus,
+.stack textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* Buttons */
+.btn-primary {
+  margin-top: 1.2rem;
+  align-self: flex-start;
+  padding: 0.6rem 1.4rem;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+.btn-secondary {
+  padding: 0.6rem 1.4rem;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.95rem;
+  text-decoration: none;
+}
+
+/* The tag chips on the preview page hold an editable input inside each chip. */
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.tag-list .chip input {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.85rem;
+  width: 8rem;
+}
+.tag-list .chip input:focus { outline: none; }
+
+/* Row of actions at the bottom of the preview form. */
+.preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-top: 1.4rem;
+}
+.preview-type { margin: 0.5rem 0; }
+.preview-image {
+  max-width: 320px;
+  max-height: 320px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  margin: 0.5rem 0;
+}
+
+/* A red-tinted box for form errors / warnings (e.g. "Ollama is down"). */
+.form-error {
+  padding: 0.7rem 0.9rem;
+  background: rgba(255, 106, 61, 0.12);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--text);
+  margin: 1rem 0;
+  max-width: 720px;
+}
+
+/* Item detail: keep long extracted text readable and inside its own scroll. */
+.item-text {
+  white-space: pre-wrap;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  max-height: 400px;
+  overflow: auto;
+  font-size: 0.9rem;
+}
+.item-summary { color: var(--muted); max-width: 720px; }
+
+/* --- Library grid (Phase 5) --- */
+/* Filter + sort bar above the grid. */
+.library-controls {
+  display: flex;
+  gap: 1.2rem;
+  margin: 1.2rem 0 1.6rem;
+  flex-wrap: wrap;
+}
+.library-controls label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.library-controls select {
+  padding: 0.4rem 0.6rem;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  text-transform: capitalize;
+}
+
+/* The responsive grid: as many ~220px cards per row as fit, then wrap. */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 1.2rem;
+}
+
+/* One card: thumbnail on top, title + meta beneath. */
+.card {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  text-decoration: none;
+  color: var(--text);
+  transition: border-color 0.15s, transform 0.15s;
+}
+.card:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+.card-thumb {
+  height: 150px;
+  background: var(--panel-2);
+}
+.card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+/* The glyph tile shown for non-image items (pdf/url/note). */
+.card-thumb-tile {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 3rem;
+}
+.card-body { padding: 0.8rem; }
+.card-title {
+  font-weight: 600;
+  font-size: 0.95rem;
+  margin-bottom: 0.5rem;
+  /* Clamp long titles to two lines so cards stay the same height. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.card-date { color: var(--muted); font-size: 0.8rem; }
+
+/* --- Item preview panels (Phase 5b) --- */
+/* Two columns: the main content (image / text) and the details column. On a
+   narrow screen they stack into one column. */
+.item-panel {
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  gap: 2rem;
+  align-items: start;
+}
+@media (max-width: 800px) {
+  .item-panel { grid-template-columns: 1fr; }
+}
+
+.item-image-full {
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+.item-desc { margin-top: 1.2rem; }
+.item-desc h2, .item-main h2, .item-side h2 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 0 0 0.5rem;
+}
+/* The taller scroll box used for a full document's extracted text. */
+.item-text-tall { max-height: 70vh; }
+
+/* Details column. */
+.item-side-head h1 { font-size: 1.4rem; margin: 0 0 0.3rem; }
+.item-source { color: var(--muted); font-size: 0.85rem; margin-bottom: 1rem; }
+.item-block { margin-bottom: 1.4rem; }
+.item-block p { margin: 0; line-height: 1.5; }
+
+/* The leading source-type chip in the tag row has no border/background so it
+   reads as a label rather than an editable tag. */
+.chip-lead { background: transparent; border: none; padding-left: 0; }
+
+.tag-add { display: flex; gap: 0.5rem; margin-top: 0.6rem; }
+.tag-add input {
+  flex: 1;
+  padding: 0.4rem 0.6rem;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+.item-side textarea {
+  width: 100%;
+  padding: 0.6rem;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: inherit;
+  resize: vertical;
+}
+.notes-row { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.5rem; }
+.save-status { color: var(--accent); font-size: 0.8rem; }
+
+/* Action bar at the bottom of the details column. */
+.action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1.6rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--border);
+}
+.action {
+  padding: 0.45rem 0.8rem;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.85rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+.action:hover { border-color: var(--accent); }
+.action-danger:hover { border-color: #ff4d4d; color: #ff6a6a; }

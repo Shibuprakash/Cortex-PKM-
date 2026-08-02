@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}Cortex — Add Knowledge{% endblock %}
+
+{% block content %}
+  <section class="ingest">
+    <h1>Add Knowledge</h1>
+    <p class="hint">Paste a URL, type a note, or upload a PDF / image / text file.
+      You'll get to review and fix everything before it's saved.</p>
+
+    {# enctype=multipart/form-data is required so the file upload comes through. #}
+    <form method="post" action="{% url 'ingest' %}" enctype="multipart/form-data" class="stack">
+      {% csrf_token %}
+
+      {# Show any form-level error (e.g. "enter something"). #}
+      {% if form.non_field_errors %}
+        <div class="form-error">{{ form.non_field_errors }}</div>
+      {% endif %}
+
+      <label>{{ form.source_input.label }}</label>
+      {{ form.source_input }}
+
+      <label>{{ form.upload.label }}</label>
+      {{ form.upload }}
+
+      <label>{{ form.user_notes.label }}</label>
+      {{ form.user_notes }}
+
+      <button type="submit" class="btn-primary">Extract &amp; Preview</button>
+    </form>
+  </section>
+{% endblock %}

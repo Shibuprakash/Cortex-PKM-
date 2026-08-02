@@ -1,10 +1,10 @@
 """
 Embedding service — turns text into a 384-dim vector with all-MiniLM-L6-v2,
-and owns the WRITE side of storage: chunking long docs and the PostgreSQL +
-Qdrant dual-write. Runs locally via sentence-transformers, independent of
-Ollama/Gemini, so the embedding space stays stable regardless of chat backend.
+and owns the WRITE side of storage: splitting a PDF into per-page pieces and the
+PostgreSQL + Qdrant dual-write. Runs locally via sentence-transformers,
+independent of Ollama/Gemini, so the embedding space stays stable regardless of
+chat backend.
 """
-import re
 import uuid
 from functools import lru_cache
 
@@ -14,13 +14,6 @@ from django.db.models import F, Func, TextField, Value
 from qdrant_client.models import PointStruct
 
 from core import qdrant
-
-# --- Chunking thresholds (workflow §5). "Token" is approximated as one
-# whitespace word — good enough for these thresholds and keeps chunking pure
-# (no tokenizer/model load), so it stays fast and unit-testable without torch.
-SINGLE_CHUNK_MAX_TOKENS = 1000   # <= this -> embed the whole thing as one vector
-CHUNK_TOKENS = 500               # target window size for long docs
-CHUNK_OVERLAP = 80               # words shared between neighbouring windows
 
 # Fixed namespace so a given (item_id, chunk_index) always maps to the same
 # Qdrant point UUID — makes re-indexing idempotent (upsert overwrites).
@@ -32,9 +25,9 @@ def get_embedder():
     # Lazy singleton: the ~90 MB model loads on first use and is cached for the
     # life of the process. The import is inside the function so management
     # commands that never embed (migrate, makemigrations) don't pay for it.
-    from sentence_transformers import SentenceTransformer
+    from sentence_transformers import SentenceTransformer  #Imports the library only when needed.
 
-    return SentenceTransformer(settings.EMBEDDING_MODEL)
+    return SentenceTransformer(settings.EMBEDDING_MODEL) 
 
 
 def encode(text: str) -> list[float]:
@@ -46,124 +39,126 @@ def encode(text: str) -> list[float]:
 
 # ── Chunking ────────────────────────────────────────────────────────────────
 
-def chunk_if_long(text: str, header: str = "") -> list[str]:
-    """Return the passages to embed for `text`.
+def make_chunks(item_fields):
+    """Return the list of text pieces to embed for one item.
 
-    Short text (<= ~1000 tokens) -> one chunk, the text as-is.
-    Long text -> ~500-token windows with ~80-token overlap, split on paragraph
-    boundaries. `header` (e.g. "Title: ...\\nSummary: ...") is prepended to every
-    window EXCEPT the first — the first window already begins with it (it's the
-    start of combined_text), so each chunk stays self-describing without doubling
-    the header on chunk 0.
+    - PDF: one piece per page. We prepend the Title/Summary header to each page
+      so every page still says which document it came from.
+    - Everything else (note, url, image): one piece = the whole combined_text.
     """
-    if _approx_tokens(text) <= SINGLE_CHUNK_MAX_TOKENS:
-        return [text]
+    pages = item_fields.get("pages")
 
-    windows = _split_windows(text)
-    if header:
-        windows = [windows[0]] + [f"{header}\n\n{w}" for w in windows[1:]]
-    return windows
+    # Only PDFs carry a per-page list. If it's missing/empty, fall through to the
+    # single-chunk case below.
+    if item_fields.get("source_type") == "pdf" and pages:
+        header = _header_for(item_fields)
+        chunks = []
+        for page_text in pages:
+            page_text = page_text.strip()
+            if not page_text:
+                continue
+            if header:
+                chunks.append(header + "\n\n" + page_text)
+            else:
+                chunks.append(page_text)
+        if chunks:
+            return chunks
 
-
-def _approx_tokens(text: str) -> int:
-    return len(text.split())
-
-
-def _split_windows(text: str, size: int = CHUNK_TOKENS, overlap: int = CHUNK_OVERLAP) -> list[str]:
-    # Pack whole paragraphs into ~`size`-word windows; carry the last ~`overlap`
-    # words into the next window so context isn't cut mid-thought. A single
-    # oversized paragraph is hard-split by words.
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
-    windows: list[str] = []
-    current: list[str] = []
-
-    for para in paragraphs:
-        words = para.split()
-        if len(words) > size:
-            if current:
-                windows.append(" ".join(current))
-                current = []
-            for i in range(0, len(words), size - overlap):
-                windows.append(" ".join(words[i:i + size]))
-            continue
-        if len(current) + len(words) > size:
-            windows.append(" ".join(current))
-            current = current[-overlap:] + words   # seed next window with overlap
-        else:
-            current += words
-
-    if current:
-        windows.append(" ".join(current))
-    return windows or [text]
+    # Non-PDF (or a PDF with no usable pages): embed the whole thing as one vector.
+    return [item_fields.get("combined_text", "")]
 
 
 # ── Dual-write (PostgreSQL row + Qdrant point(s)) ────────────────────────────
 
-# Only these keys are accepted from the enriched dict — anything else (e.g. an
-# "error" note from enrich) is ignored, so write_item(**item_fields) is safe.
-_MODEL_KEYS = {
+# The real column names on the KnowledgeItem model. write_item() keeps only
+# these keys from the incoming dict, so an extra key (like the "error" note that
+# enrich adds when Ollama is down) can't break KnowledgeItem.objects.create().
+MODEL_FIELDS = {
     "source_type", "source_path", "title", "thumbnail_path", "raw_text",
     "image_description", "user_notes", "combined_text", "summary", "tags",
 }
 
 
-def write_item(item_fields: dict):
-    """Persist one enriched item: create the KnowledgeItem row, build its BM25
-    search_vector, and upsert one Qdrant point per chunk (payload carries
-    item_id/source_type/created_at). Returns the saved KnowledgeItem.
+def write_item(item_fields):
+    """Save one finished item to BOTH databases and return the saved row.
 
-    If Qdrant fails, the PostgreSQL row is rolled back so the two stores never
-    drift out of sync.
+    Steps:
+      1. Create the KnowledgeItem row in PostgreSQL.
+      2. Fill its search_vector (the keyword/BM25 index column).
+      3. Turn its combined_text into vector(s) and store them in Qdrant.
+    If step 3 fails, we delete the row from step 1 so the two databases never
+    disagree about what exists.
     """
-    from core.models import KnowledgeItem  # local import avoids app-load cycles
+    from core.models import KnowledgeItem  # imported here to avoid import cycles
 
-    data = {k: v for k, v in item_fields.items() if k in _MODEL_KEYS}
-    item = KnowledgeItem.objects.create(**data)
-    _update_search_vector(item)
+    # Keep only the keys that are real model fields.
+    data = {}
+    for key, value in item_fields.items():
+        if key in MODEL_FIELDS:
+            data[key] = value
+
+    item = KnowledgeItem.objects.create(**data)   # step 1: PostgreSQL row
+    _update_search_vector(item)                   # step 2: keyword index
 
     try:
-        _index_chunks(item, item_fields)
+        _index_chunks(item, item_fields)          # step 3: Qdrant vectors
     except Exception:
-        item.delete()  # keep PG and Qdrant consistent
+        item.delete()                             # undo step 1 if step 3 failed
         raise
+
     return item
 
 
-def _update_search_vector(item) -> None:
+def _update_search_vector(item):
+    """Fill the item's search_vector column, used later for keyword/BM25 search.
+
+    search_vector is a special PostgreSQL full-text column. We build it from
+    title + summary + combined_text + tags, so a keyword query can match any of
+    them. `tags` is a list column, so we use PostgreSQL's array_to_string() to
+    turn ["a", "b"] into "a b" before adding it to the searchable text.
+    """
     from core.models import KnowledgeItem
 
-    # BM25 arm = full-text over title + summary + tags + combined_text.
-    # tags is an ArrayField, so array_to_string(tags, ' ') folds it into text.
-    tags_text = Func(F("tags"), Value(" "), function="array_to_string", output_field=TextField())
+    # array_to_string(tags, ' ') -> the tags list joined into a single string.
+    tags_as_text = Func(F("tags"), Value(" "), function="array_to_string", output_field=TextField())
+
     KnowledgeItem.objects.filter(pk=item.pk).update(
-        search_vector=SearchVector("title", "summary", "combined_text") + SearchVector(tags_text)
+        search_vector=SearchVector("title", "summary", "combined_text") + SearchVector(tags_as_text)
     )
 
 
-def _index_chunks(item, item_fields: dict) -> None:
-    header = _header_for(item_fields)
-    chunks = chunk_if_long(item_fields.get("combined_text", ""), header=header)
+def _index_chunks(item, item_fields):
+    """Embed the item's text and store the vector(s) in Qdrant.
 
-    points = [
-        PointStruct(
-            id=_point_id(item.id, idx),
-            vector=encode(chunk),
+    A PDF becomes one vector per page; every other item becomes one vector. Every
+    vector carries the same item_id in its payload, which links it back to the
+    PostgreSQL row.
+    """
+    chunks = make_chunks(item_fields)
+
+    # Build one Qdrant "point" (id + vector + payload) for each chunk.
+    points = []  # This list will store all the Qdrant points.
+    for chunk_index, chunk_text in enumerate(chunks):
+        point = PointStruct(
+            id=_point_id(item.id, chunk_index),
+            vector=encode(chunk_text),            # MiniLM turns the text into 384 numbers
             payload={
-                "item_id": item.id,
+                "item_id": item.id,               # links this vector back to its PG row
                 "source_type": item.source_type,
                 "created_at": item.created_at.isoformat(),
-                "chunk_index": idx,
+                "chunk_index": chunk_index,
             },
         )
-        for idx, chunk in enumerate(chunks)
-    ]
+        points.append(point)
 
-    qdrant.bootstrap()  # idempotent — ensures the collection exists
+    qdrant.bootstrap()  # make sure the collection exists (safe to call every time)
+    # upsert = insert-or-overwrite these points in Qdrant in one call.
     qdrant.get_client().upsert(collection_name=settings.QDRANT_COLLECTION, points=points)
 
 
-def _header_for(item_fields: dict) -> str:
-    # Compact context prepended to later chunks of long docs.
+def _header_for(item_fields):
+    # A short "Title / Summary" string that make_chunks() prepends to each PDF
+    # page, so every page vector still says which document it came from.
     parts = []
     if item_fields.get("title"):
         parts.append(f"Title: {item_fields['title']}")
@@ -172,28 +167,32 @@ def _header_for(item_fields: dict) -> str:
     return "\n".join(parts)
 
 
-def _point_id(item_id: int, chunk_index: int) -> str:
-    # Deterministic UUID per (item, chunk) — re-indexing overwrites cleanly.
+def _point_id(item_id, chunk_index):
+    # Build a stable UUID for each (item, chunk). Because it's always the same
+    # for the same pair, re-indexing an item overwrites its old points instead
+    # of creating duplicates.
     return str(uuid.uuid5(_POINT_NS, f"{item_id}-{chunk_index}"))
 
 
 # ── Retrieval helper: collapse chunk hits back to whole items ────────────────
 
-def collapse_to_parent(hits: list) -> list:
-    """Given Qdrant search hits (each with payload.item_id + score), keep the
-    best-scoring chunk per item_id and return them highest-score first — so the
-    user always sees whole items, never fragments (workflow §5)."""
-    best: dict = {}
+def collapse_to_parent(hits):
+    """Turn chunk-level search hits into one hit per item.
+
+    A long document is stored as several chunks, so a single search can return
+    multiple hits that belong to the same item. We keep only the best-scoring hit
+    for each item_id, then sort those from highest score to lowest — so the user
+    sees each whole item once, ranked by its strongest matching passage.
+    (Each `hit` is a Qdrant result with a `.payload` dict and a `.score`.)
+    """
+    best_hit_by_item = {}
     for hit in hits:
-        item_id = _hit_payload(hit)["item_id"]
-        if item_id not in best or _hit_score(hit) > _hit_score(best[item_id]):
-            best[item_id] = hit
-    return sorted(best.values(), key=_hit_score, reverse=True)
+        item_id = hit.payload["item_id"]
+        # Keep this hit if it's the first one for its item, or if it scores
+        # higher than the best one we've seen for that item so far.
+        seen_better = item_id in best_hit_by_item and best_hit_by_item[item_id].score >= hit.score
+        if not seen_better:
+            best_hit_by_item[item_id] = hit
 
-
-def _hit_payload(hit):
-    return hit.payload if hasattr(hit, "payload") else hit["payload"]
-
-
-def _hit_score(hit):
-    return hit.score if hasattr(hit, "score") else hit["score"]
+    # Return the kept hits, highest score first.
+    return sorted(best_hit_by_item.values(), key=lambda hit: hit.score, reverse=True)

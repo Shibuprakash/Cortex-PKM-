@@ -58,19 +58,20 @@ def test_short_item_one_row_one_point(test_collection):
 
 
 @pytest.mark.django_db
-def test_long_item_one_row_many_points(test_collection):
+def test_multipage_pdf_one_row_many_points(test_collection):
     client, name = test_collection
-    long_text = "\n\n".join([("word " * 200).strip() for _ in range(15)])  # > 1000 words
-
+    # A 3-page PDF -> one Qdrant point per page, all under one Postgres row.
     item = embedding.write_item({
         "source_type": "pdf", "title": "Big", "summary": "big doc",
-        "combined_text": long_text, "tags": [],
+        "combined_text": "page 1\n\npage 2\n\npage 3",
+        "pages": ["page 1 text", "page 2 text", "page 3 text"],
+        "tags": [],
     })
 
-    # PostgreSQL: still exactly ONE Knowledge Item.
+    # PostgreSQL: still exactly ONE Knowledge Item (pages don't create rows).
     assert KnowledgeItem.objects.filter(pk=item.pk).count() == 1
-    # Qdrant: multiple chunk points, all under the same parent item_id.
-    assert _points_for(client, name, item.id) > 1
+    # Qdrant: one point per page, all under the same parent item_id.
+    assert _points_for(client, name, item.id) == 3
 
 
 @pytest.mark.django_db
