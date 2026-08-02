@@ -68,8 +68,11 @@ SCANNED_PDF_THRESHOLD = 100
 # it very high) if you need to ingest long PDFs.
 MAX_PDF_PAGES = 50
 
-# specifies which Gemini model to use for image understanding
-GEMINI_IMAGE_MODEL = "gemini-2.0-flash"
+# Which Gemini model to use for image understanding.
+# We use the "flash-latest" alias (Google keeps it pointed at the current
+# recommended Flash model) because the pinned "gemini-2.0-flash" name has a
+# free-tier quota of 0 on some accounts/regions, while flash-latest has quota.
+GEMINI_IMAGE_MODEL = "gemini-flash-latest"
 
 # The prompt sent to Gemini for every image. It instructs Gemini to return a JSON object 
 GEMINI_IMAGE_PROMPT = """

@@ -22,6 +22,8 @@ data/*
 !data/.gitkeep
 core/static/thumbnails/
 *.thumb.*
+# user-uploaded files (PDFs, images) — local only
+media/
 
 # --- OS / editor ---
 .DS_Store
@@ -35,6 +37,7 @@ Thumbs.db
 Cortex_Execution_Plan.md
 Cortex_Revised_Pipeline (1).docx
 Cortex_Technical_Workflow.md
-Cortex_Build_Notes_Phase0-2.txt
+# all learning/handoff notes (Phase 0-2, 3, 4, ...)
+Cortex_Build_Notes_*.txt
 EXTRAS/
 .claude/
