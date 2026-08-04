@@ -15,9 +15,12 @@ import json
 import requests
 from django.conf import settings
 
-# Cap how much body text we send to Ollama — keeps the prompt fast and within
-# context. The summary only needs the gist, not the whole document.
-TEXT_CHAR_LIMIT = 6000
+# Cap how much body text we send to Ollama for summarising/tagging. The model's
+# time grows with how much text it has to read, so we send only the opening
+# chunk — enough for the gist, not the whole document. Lower = faster ingest,
+# higher = the summary sees more of a long document. 3000 chars ≈ the first
+# ~500 words, which is plenty for a 2-3 sentence summary + tags.
+TEXT_CHAR_LIMIT = 3000
 
 # Prompt for the text lane. `format=json` (below) forces valid JSON output,
 # but we still spell out the shape so the model fills it correctly.

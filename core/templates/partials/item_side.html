@@ -19,8 +19,10 @@ Expects in context: item, source_label, original_url, download_url.
     <p>{{ item.summary|default:"—" }}</p>
   </section>
 
-  {# MIND TAGS — a leading source-type chip, then each tag as a removable chip,
-     then a "+ Add tag" input. Edits POST to the tags endpoint (no re-embed). #}
+  {% comment %}
+  MIND TAGS — a leading source-type chip, then each tag as a removable chip,
+  then a "+ Add tag" input. Edits POST to the tags endpoint (no re-embed).
+  {% endcomment %}
   <section class="item-block">
     <h2>Mind tags</h2>
     <div id="tag-list" class="tag-list">

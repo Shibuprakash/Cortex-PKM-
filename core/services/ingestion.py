@@ -28,15 +28,12 @@ RELATED_ITEMS_COUNT = 5
 # ── Phase 1 of ingestion: extract + enrich (no save) ─────────────────────────
 
 def extract(input_value, user_notes=""):
-    """Read one input and return an editable fields dict — WITHOUT saving.
+    """Reads one user input (PDF, image, URL, or note) and extracts its content into
+a dictionary of editable fields. Nothing is saved to the database here.
 
-    `input_value` is a file path (pdf/image/note file), a URL, or typed note
-    text. `user_notes` is any context the user typed alongside it.
-
-    The returned dict is what the Preview & Edit page shows in editable boxes.
-    For a PDF it also carries the transient "pages" list (one string per page);
-    that is not a form field, so the view must keep it for the confirm step.
-    """
+The returned dictionary is used to populate the Preview & Edit page, where the
+user can review and modify the extracted information before confirming the
+ingestion"""
     # Step 1: detect the type and run the matching extractor. extraction.extract
     # already does the detect-then-dispatch, so we just call it.
     fields = extraction.extract(input_value, user_notes=user_notes)

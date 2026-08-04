@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block title %}Cortex — Ask{% endblock %}
+
+{% block content %}
+  <section class="ask">
+    <h1>Ask Cortex</h1>
+
+    {# The question box. Posts back to this same page. #}
+    <form method="post" action="{% url 'ask' %}" class="ask-form">
+      {% csrf_token %}
+      <input type="text" name="question" value="{{ question }}"
+             placeholder="Ask about what you've saved..." autofocus>
+      <button type="submit" class="btn-primary">Ask</button>
+    </form>
+
+    {% if result %}
+      {# A small badge showing how the question was understood (lookup, etc). #}
+      <div class="mode-badge">{{ result.mode_badge }}</div>
+
+      {# BROWSE mode: just the list of topics/tags, no cards. #}
+      {% if result.tags %}
+        <h2>Topics you've saved</h2>
+        <div class="tag-list">
+          {% for tag in result.tags %}
+            {% include "partials/tag_chip.html" with label=tag %}
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {# GROUND TRUTH FIRST: the matching items as cards (same partial as Library). #}
+      {% if result.cards %}
+        <div class="card-grid">
+          {% for card in result.cards %}
+            {% include "partials/item_card.html" with card=card %}
+          {% endfor %}
+        </div>
+      {% elif not result.tags %}
+        <p class="hint">No matching items found.</p>
+      {% endif %}
+
+      {% comment %}
+      SYNTHESIS MODES ONLY: the written answer, below the cards, with the
+      cited items repeated as clickable "source" links.
+      {% endcomment %}
+      {% if result.answer %}
+        <section class="answer">
+          <h2>Answer</h2>
+          <p>{{ result.answer|linebreaksbr }}</p>
+
+          {% if result.cards %}
+            <div class="citations">
+              <h3>Sources</h3>
+              {% for card in result.cards %}
+                <a class="citation" href="{% url 'item_detail' item_id=card.id %}">
+                  [{{ card.id }}] {{ card.title|default:"Untitled" }}
+                </a>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </section>
+      {% endif %}
+    {% endif %}
+  </section>
+{% endblock %}

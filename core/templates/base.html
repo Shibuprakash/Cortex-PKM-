@@ -5,9 +5,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Cortex{% endblock %}</title>
-  {# The ?v= number is a cache-buster: bump it whenever base.css changes so the
-     browser fetches the new file instead of a stale cached copy. #}
-  <link rel="stylesheet" href="{% static 'css/base.css' %}?v=2">
+  {% comment %}
+  The ?v= number is a cache-buster: bump it whenever base.css changes so the
+  browser fetches the new file instead of a stale cached copy.
+  {% endcomment %}
+  <link rel="stylesheet" href="{% static 'css/base.css' %}?v=3">
 </head>
 <body>
   <!-- Top nav across the five pages. Links are plain hrefs because most target

@@ -3,8 +3,10 @@
 {% block title %}Cortex — {{ item.title }}{% endblock %}
 
 {% block content %}
-  {# Text item (pdf/url/note): the scrollable extracted text on the left, the
-     shared details column on the right. #}
+  {% comment %}
+  Text item (pdf/url/note): the scrollable extracted text on the left, the
+  shared details column on the right.
+  {% endcomment %}
   <section class="item-panel">
     <div class="item-main">
       <h2>Extracted text</h2>

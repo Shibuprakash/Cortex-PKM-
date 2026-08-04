@@ -20,7 +20,7 @@ from django.views.decorators.http import require_POST
 from core import qdrant
 from core.forms import IngestForm
 from core.models import KnowledgeItem
-from core.services import ingestion, items
+from core.services import ingestion, items, retrieval
 
 # The session key under which we stash the extracted-but-not-yet-saved fields
 # between the /ingest/ (preview) and /ingest/confirm/ (save) requests. Keeping
@@ -240,6 +240,29 @@ def item_delete(request, item_id):
     if not ok:
         return JsonResponse({"error": "not found"}, status=404)
     return JsonResponse({"ok": True})
+
+
+# ── Ask Cortex: classify -> route -> cards-first answer (Phase 6b) ────────────
+
+def ask(request):
+    """The main search page. GET shows the box; POST runs the question.
+
+    We always show the ground-truth cards first (workflow §6 Step 5). For
+    synthesis questions (aggregate/compare/count) an LLM answer appears below.
+    """
+    result = None
+    question = ""
+
+    if request.method == "POST":
+        question = request.POST.get("question", "").strip()
+        if question:
+            # retrieval.ask does the classify + route + (maybe) synthesise.
+            result = retrieval.ask(question)
+            # Give each card a thumbnail URL, same as the Library grid.
+            for card in result["cards"]:
+                card["thumb_url"] = _media_url(card["thumbnail_path"])
+
+    return render(request, "ask.html", {"question": question, "result": result})
 
 
 def _media_url(path):

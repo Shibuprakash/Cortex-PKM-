@@ -15,5 +15,7 @@ urlpatterns = [
     path("items/<int:item_id>/tags/", views.item_tags, name="item_tags"),
     path("items/<int:item_id>/notes/", views.item_notes, name="item_notes"),
     path("items/<int:item_id>/delete/", views.item_delete, name="item_delete"),
-    # Phase 6+: ask/, graph/, settings/
+    # Phase 6 — Ask Cortex (classify -> route -> cards-first answer).
+    path("ask/", views.ask, name="ask"),
+    # Phase 7+: graph/, settings/
 ]
